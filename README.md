@@ -29,7 +29,27 @@ Speech recognition uses **NVIDIA Parakeet TDT 0.6B v2** (English) through [sherp
    ```
    Then go to **Docker → Add Container**, pick **earshot** from the template list, check the settings and click **Apply**.
 3. **First start** downloads about 1.2 GB of models into `/mnt/user/appdata/earshot/models`. The sidebar says "Downloading models" until that's done.
-4. **HTTPS (required for recording):** browsers only allow mic and tab capture on secure pages. In **Zoraxy**, add a proxy rule from your HTTPS hostname to `http://<unraid-ip>:8765`, then always open Earshot through that hostname.
+4. **Create your login:** open the container's log (**Docker → Earshot icon → Logs**) and copy the setup code it prints. Open Earshot, enter the code, and choose a username and password.
+5. **HTTPS (required for recording):** browsers only allow mic and tab capture on secure pages. In **Zoraxy**, add a proxy rule from your HTTPS hostname to `http://<unraid-ip>:8765`, then always open Earshot through that hostname.
+
+## Login and security
+
+Earshot is built to sit on the internet behind your reverse proxy:
+
+- **Single-user login** on by default. Passwords are stored as scrypt hashes, never in plain text.
+- **First-run setup needs a one-time code from the container log**, so nobody else can claim the account before you do, even if the site is already public.
+- **Sessions** use random tokens in HttpOnly, SameSite cookies, marked Secure over HTTPS. "Keep me signed in" lasts 30 days from last use; otherwise 12 hours.
+- **Brute-force lockout:** 5 wrong attempts from one IP locks that IP out for 15 minutes. The real visitor IP is only taken from `X-Forwarded-For` when the request comes from a trusted proxy network (`FORWARDED_ALLOW_IPS`, private networks by default), so it can't be spoofed from outside.
+- **CSRF protection:** every change needs a custom request header that other sites can't send, on top of SameSite cookies.
+- **Settings → Account:** change your password (this signs out every other device) or sign out other devices.
+
+**Forgot your password?** In the Unraid terminal:
+
+```sh
+docker exec -it -u 99:100 Earshot python -m app.passwd
+```
+
+**Using SSO on the proxy** (Authelia, Authentik, Zoraxy SSO)? Set `AUTH_DISABLED=true` to skip Earshot's own login. Only do this when the proxy really enforces a login. Otherwise anyone could reach your recordings.
 
 ### Building on Unraid instead of pulling
 
@@ -47,7 +67,8 @@ Then set **Repository** in the template to `earshot:latest`. Unraid will show "n
 | `THREADS` | half your cores | CPU threads used for transcription. |
 | `DIARIZATION_THRESHOLD` | `0.5` | Used when the number of speakers isn't given. Lower finds more speakers, higher merges similar voices. |
 | `KEEP_AUDIO_DAYS` | `0` | Delete audio older than this. Transcripts are always kept. `0` keeps everything. |
-| `AUTH_USER` / `AUTH_PASSWORD` | blank | Optional browser login prompt. Leave blank if Zoraxy already protects the site. |
+| `AUTH_DISABLED` | `false` | Turn off Earshot's login. Only when an SSO proxy already requires a login. |
+| `FORWARDED_ALLOW_IPS` | private networks | Proxies trusted to pass the real visitor IP (used for lockouts). |
 | `UNLOAD_AFTER_MINUTES` | `5` | Free the models' RAM after this many idle minutes. |
 | `TZ` | `America/Chicago` | Used for note titles and exports. |
 | `PUID` / `PGID` | `99` / `100` | Owner of the files in app data. |

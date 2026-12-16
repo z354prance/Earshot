@@ -1,9 +1,7 @@
 """Earshot web server: API + static web app."""
-import base64
 import logging
 import os
 import re
-import secrets
 import shutil
 import time
 import uuid
@@ -16,7 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Res
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import config, db, models, worker
+from . import auth, config, db, models, worker
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("earshot")
@@ -29,6 +27,7 @@ ID_RE = re.compile(r"^[a-f0-9]{32}$")
 async def lifespan(_app):
     config.AUDIO_DIR.mkdir(parents=True, exist_ok=True)
     db.init()
+    auth.init()
     models.start_background_download()
     worker.start()
     log.info("Earshot started: data=%s threads=%s", config.DATA_DIR, config.THREADS)
@@ -37,25 +36,36 @@ async def lifespan(_app):
 
 app = FastAPI(title="Earshot", docs_url=None, redoc_url=None, lifespan=lifespan)
 
-AUTH_USER = os.environ.get("AUTH_USER", "")
-AUTH_PASSWORD = os.environ.get("AUTH_PASSWORD", "")
+PUBLIC_PREFIXES = ("/static/", "/api/auth/")
+PUBLIC_PATHS = {"/", "/healthz", "/favicon.ico"}
+UNSAFE = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+def client_ip(request: Request) -> str:
+    # uvicorn has already applied X-Forwarded-For, but only from trusted proxies.
+    return request.client.host if request.client else "unknown"
 
 
 @app.middleware("http")
-async def basic_auth(request: Request, call_next):
-    """Optional HTTP basic auth, on when AUTH_PASSWORD is set."""
-    if AUTH_PASSWORD and request.url.path != "/healthz":
-        header = request.headers.get("authorization", "")
-        ok = False
-        if header.startswith("Basic "):
-            try:
-                user, _, pw = base64.b64decode(header[6:]).decode().partition(":")
-                ok = secrets.compare_digest(user, AUTH_USER or user) and secrets.compare_digest(pw, AUTH_PASSWORD)
-            except Exception:  # noqa: BLE001
-                ok = False
-        if not ok:
-            return Response(status_code=401, headers={"WWW-Authenticate": 'Basic realm="Earshot"'})
-    return await call_next(request)
+async def guard(request: Request, call_next):
+    path = request.url.path
+    # CSRF: on top of SameSite cookies, every change must carry a custom header.
+    # Other sites can't add one (browsers would need a CORS grant we never give),
+    # and unlike Origin/Host checks it works behind any reverse proxy.
+    if request.method in UNSAFE and request.headers.get("x-earshot") != "1":
+        return JSONResponse({"detail": "Missing request header"}, status_code=403)
+    if auth.DISABLED or path in PUBLIC_PATHS or path.startswith(PUBLIC_PREFIXES) or not path.startswith("/api/"):
+        response = await call_next(request)
+    else:
+        u = auth.session_user(request.cookies.get(auth.COOKIE))
+        if u is None:
+            return JSONResponse({"detail": "Not signed in"}, status_code=401)
+        request.state.user = u
+        response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "same-origin")
+    return response
 
 
 # ---------- helpers ----------
@@ -148,6 +158,127 @@ def _queue_position(rid: str) -> int | None:
     return None
 
 
+# ---------- login ----------
+
+def _set_cookie(request: Request, response: Response, token: str, life: int, remember: bool) -> None:
+    response.set_cookie(
+        auth.COOKIE, token,
+        max_age=life if remember else None,
+        httponly=True,
+        secure=request.url.scheme == "https",
+        samesite="lax",
+        path="/",
+    )
+
+
+@app.get("/api/auth/state")
+def auth_state(request: Request):
+    u = None if auth.DISABLED else auth.session_user(request.cookies.get(auth.COOKIE))
+    return {
+        "disabled": auth.DISABLED,
+        "setup_needed": auth.setup_needed(),
+        "signed_in": auth.DISABLED or u is not None,
+        "username": u["username"] if u else None,
+    }
+
+
+class SetupBody(BaseModel):
+    code: str
+    username: str
+    password: str
+
+
+@app.post("/api/auth/setup")
+def auth_setup(body: SetupBody, request: Request, response: Response):
+    ip = client_ip(request)
+    wait = auth.locked_out(ip)
+    if wait:
+        raise HTTPException(429, f"Too many attempts. Try again in {wait // 60 + 1} minutes.")
+    name = body.username.strip()
+    if not name or len(name) > 60:
+        raise HTTPException(400, "Choose a username.")
+    problem = auth.password_problem(body.password)
+    if problem:
+        raise HTTPException(400, problem)
+    try:
+        u = auth.create_user(body.code, name, body.password)
+    except PermissionError as exc:
+        auth.record_failure(ip)
+        raise HTTPException(403, str(exc)) from None
+    token, life = auth.create_session(u["id"], True, ip, request.headers.get("user-agent", ""))
+    _set_cookie(request, response, token, life, True)
+    return {"ok": True, "username": u["username"]}
+
+
+class LoginBody(BaseModel):
+    username: str
+    password: str
+    remember: bool = True
+
+
+@app.post("/api/auth/login")
+def auth_login(body: LoginBody, request: Request, response: Response):
+    if auth.DISABLED:
+        return {"ok": True}
+    ip = client_ip(request)
+    wait = auth.locked_out(ip)
+    if wait:
+        raise HTTPException(429, f"Too many failed attempts. Try again in {wait // 60 + 1} minutes.")
+    u = auth.check_login(body.username, body.password)
+    if u is None:
+        auth.record_failure(ip)
+        time.sleep(0.5)
+        raise HTTPException(401, "Wrong username or password.")
+    auth.clear_failures(ip)
+    token, life = auth.create_session(u["id"], body.remember, ip, request.headers.get("user-agent", ""))
+    _set_cookie(request, response, token, life, body.remember)
+    log.info("Signed in from %s", ip)
+    return {"ok": True, "username": u["username"]}
+
+
+@app.post("/api/auth/logout")
+def auth_logout(request: Request, response: Response):
+    auth.end_session(request.cookies.get(auth.COOKIE))
+    response.delete_cookie(auth.COOKIE, path="/")
+    return {"ok": True}
+
+
+def _require_session(request: Request) -> dict:
+    u = auth.session_user(request.cookies.get(auth.COOKIE))
+    if u is None:
+        raise HTTPException(401, "Not signed in")
+    return u
+
+
+@app.post("/api/auth/logout-others")
+def auth_logout_others(request: Request):
+    _require_session(request)
+    n = auth.end_other_sessions(request.cookies.get(auth.COOKIE))
+    return {"ok": True, "ended": n}
+
+
+class PasswordBody(BaseModel):
+    current: str
+    new: str
+
+
+@app.post("/api/auth/password")
+def auth_password(body: PasswordBody, request: Request):
+    u = _require_session(request)
+    ip = client_ip(request)
+    if auth.locked_out(ip):
+        raise HTTPException(429, "Too many failed attempts. Try again later.")
+    if not auth.verify_password(body.current, u["pw_hash"]):
+        auth.record_failure(ip)
+        raise HTTPException(403, "Your current password isn't right.")
+    problem = auth.password_problem(body.new)
+    if problem:
+        raise HTTPException(400, problem)
+    auth.set_password(body.new)
+    auth.end_other_sessions(request.cookies.get(auth.COOKIE))
+    return {"ok": True}
+
+
 # ---------- API ----------
 
 @app.get("/healthz")
@@ -167,7 +298,9 @@ def status():
         "decoding": config.DECODING,
         "keep_audio_days": config.KEEP_AUDIO_DAYS,
         "diarization_threshold": config.DIARIZATION_THRESHOLD,
-        "auth": bool(AUTH_PASSWORD),
+        "auth": not auth.DISABLED,
+        "username": (auth.user() or {}).get("username") if not auth.DISABLED else None,
+        "sessions": auth.session_count() if not auth.DISABLED else 0,
         "queued": db.scalar("SELECT COUNT(*) FROM recordings WHERE status = 'queued'"),
         "processing": db.scalar("SELECT COUNT(*) FROM recordings WHERE status = 'processing'"),
         "storage_bytes": size(config.AUDIO_DIR) + (config.DB_PATH.stat().st_size if config.DB_PATH.exists() else 0),

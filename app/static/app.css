@@ -161,7 +161,7 @@ select.field { padding-right: 8px; }
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); padding: 12px 18px; border-radius: 10px; background: #262A33; color: var(--text); font-size: 14px; box-shadow: 0 6px 24px rgba(0,0,0,.4); z-index: 50; max-width: 90vw; }
 .toast.bad { background: #3A1A1D; color: #FFC2C2; }
 .drop { border: 1px dashed var(--line2); border-radius: 12px; padding: 18px; }
-.settings { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
+.settings { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; align-items: start; }
 .settings .card { display: flex; flex-direction: column; gap: 12px; }
 code { font-family: var(--mono); font-size: 13px; background: var(--input); padding: 1px 6px; border-radius: 5px; color: var(--text2); }
 
@@ -175,3 +175,16 @@ code { font-family: var(--mono); font-size: 13px; background: var(--input); padd
   .clock { font-size: 48px; }
   .speakers { position: static; max-width: none; }
 }
+
+/* login */
+[hidden] { display: none !important; }
+.signout { margin-top: -12px; align-self: flex-start; padding: 8px 12px; border: 0; background: none; color: var(--dim); font-size: 13px; border-radius: 8px; }
+.signout:hover { color: var(--text); background: #1A1D24; }
+.auth-wrap { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; }
+.auth-card { width: 100%; max-width: 400px; display: flex; flex-direction: column; gap: 24px; padding: 36px 32px; border-radius: 18px; background: var(--card); border: 1px solid var(--line); }
+.auth-card .brand { padding: 0; }
+.auth-card form { display: flex; flex-direction: column; gap: 16px; }
+.auth-card label.f { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); }
+.auth-card p { margin: 0; font-size: 14px; line-height: 1.6; color: var(--muted); }
+.auth-msg:empty { display: none; }
+.form-row { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); }

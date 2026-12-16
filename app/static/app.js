@@ -45,12 +45,13 @@ function toast(msg, bad = false) {
 }
 
 async function api(path, opts = {}) {
-  const init = { ...opts };
+  const init = { ...opts, headers: { "X-Earshot": "1", ...(opts.headers || {}) } };
   if (opts.json !== undefined) {
     init.body = JSON.stringify(opts.json);
-    init.headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
+    init.headers["Content-Type"] = "application/json";
   }
   const res = await fetch(path, init);
+  if (res.status === 401 && !path.startsWith("/api/auth/")) { showLogin(); throw new Error("Please sign in again"); }
   if (!res.ok) {
     let msg = `${res.status} ${res.statusText}`;
     try { const j = await res.json(); if (j.detail) msg = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail); } catch {}
@@ -104,8 +105,6 @@ async function refreshStatus() {
     $("#sys-storage").textContent = bytes(status.storage_bytes);
   } catch { /* offline: leave as is */ }
 }
-setInterval(refreshStatus, 5000);
-refreshStatus();
 
 // ---------- router ----------
 
@@ -113,6 +112,7 @@ let cleanup = null; // current view's teardown
 let activeRecorder = null;
 
 function route() {
+  if (!$(".shell") || $(".shell").hidden) return;
   const hash = location.hash.replace(/^#/, "") || "/";
   const [, page, id] = hash.split("/");
   if (activeRecorder && activeRecorder.state !== "idle" && page !== activeRecorder.page) {
@@ -246,8 +246,10 @@ class ChunkUploader {
     while (this.queue.length) {
       const item = this.queue[0];
       try {
-        const res = await fetch(`/api/recordings/${this.id}/chunks/${item.seq}`, { method: "PUT", body: item.blob });
+        const res = await fetch(`/api/recordings/${this.id}/chunks/${item.seq}`, { method: "PUT", body: item.blob, headers: { "X-Earshot": "1" } });
+        if (res.status === 401) { this.authLost = true; throw new Error("401"); }
         if (!res.ok) throw new Error(String(res.status));
+        this.authLost = false;
         this.queue.shift();
         this.sent += item.blob.size;
         this.lastAt = Date.now();
@@ -516,7 +518,8 @@ function liveLoop(r, { wave }) {
     const s = $("#saved"), l = $("#last");
     if (s && r.uploader) {
       s.textContent = bytes(r.uploader.sent);
-      if (r.uploader.failing) { l.textContent = "Server unreachable — retrying"; l.style.color = "#FF9C9C"; }
+      if (r.uploader.authLost) { l.textContent = "Signed out — sign in to resume"; l.style.color = "#FF9C9C"; showLogin(); }
+      else if (r.uploader.failing) { l.textContent = "Server unreachable — retrying"; l.style.color = "#FF9C9C"; }
       else if (r.uploader.lastAt) { l.textContent = `${Math.round((Date.now() - r.uploader.lastAt) / 1000)} s ago`; l.style.color = ""; }
     }
   };
@@ -860,17 +863,135 @@ async function settingsView() {
       <div class="kv"><span>In queue</span><b>${s.queued + s.processing}</b></div></div>
     <div class="card"><div style="font-weight:600">Storage</div>
       <div class="kv"><span>Audio + notes</span><b>${bytes(s.storage_bytes)}</b></div>
-      <div class="kv"><span>Keep audio for</span><b>${s.keep_audio_days ? `${s.keep_audio_days} days` : "Forever"}</b></div>
-      <div class="kv"><span>Password</span><b>${s.auth ? "On" : "Off"}</b></div></div>
+      <div class="kv"><span>Keep audio for</span><b>${s.keep_audio_days ? `${s.keep_audio_days} days` : "Forever"}</b></div></div>
   </div>
+  ${s.auth ? `<div class="settings">
+    <div class="card"><div style="font-weight:600">Account</div>
+      <div class="kv"><span>Signed in as</span><b>${esc(s.username || "")}</b></div>
+      <div class="kv"><span>Active sign-ins</span><b>${s.sessions}</b></div>
+      <div class="actions" style="margin-top:4px">
+        <button class="btn sm" id="out-others" ${s.sessions > 1 ? "" : "disabled"}>Sign out other devices</button>
+        <button class="btn sm" id="out-me">Sign out</button></div></div>
+    <div class="card"><div style="font-weight:600">Change password</div>
+      <form id="pw-form" style="display:flex;flex-direction:column;gap:12px" novalidate>
+        <input type="text" name="username" autocomplete="username" value="${esc(s.username || "")}" hidden>
+        <label class="form-row">Current password<input class="field" type="password" name="current" autocomplete="current-password" required></label>
+        <label class="form-row">New password (10+ characters)<input class="field" type="password" name="new" autocomplete="new-password" minlength="10" required></label>
+        <label class="form-row">New password again<input class="field" type="password" name="confirm" autocomplete="new-password" required></label>
+        <div class="err auth-msg" id="pw-msg" role="alert"></div>
+        <div><button class="btn sm primary" type="submit">Change password</button></div>
+        <p class="muted" style="margin:0;font-size:12px;line-height:1.5">Changing it signs out every other device. Forgot it? Run <code>docker exec -it -u 99:100 Earshot python -m app.passwd</code> in the Unraid terminal.</p>
+      </form></div>
+  </div>` : `<div class="warm">${ICON.info}<span>Login is turned off (<code>AUTH_DISABLED=true</code>). Only do this when another login, such as SSO on your reverse proxy, protects Earshot.</span></div>`}
   <div class="card" style="font-size:14px;line-height:1.7;color:var(--muted)">
     These are set with container variables in the Unraid template:
     <code>MODEL_PRECISION</code> (<code>fp16</code> most accurate, <code>int8</code> about 30% faster),
     <code>THREADS</code> (CPU threads for transcription),
     <code>DIARIZATION_THRESHOLD</code> (lower finds more speakers, higher merges them; default 0.5),
     <code>KEEP_AUDIO_DAYS</code> (delete old audio but keep transcripts; 0 keeps everything),
-    and <code>AUTH_USER</code> / <code>AUTH_PASSWORD</code> (optional login prompt).
+    and <code>AUTH_DISABLED</code> (turn the login off when an SSO proxy handles it).
   </div>`;
+  $("#out-me")?.addEventListener("click", signOut);
+  $("#out-others")?.addEventListener("click", async () => {
+    try { const r = await api("/api/auth/logout-others", { method: "POST" }); toast(`Signed out ${r.ended} other device${r.ended === 1 ? "" : "s"}`); settingsView(); }
+    catch (err) { toast(err.message, true); }
+  });
+  $("#pw-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(e.target)), msg = $("#pw-msg");
+    msg.textContent = "";
+    if (f.new !== f.confirm) { msg.textContent = "The new passwords don't match."; return; }
+    if (f.new.length < 10) { msg.textContent = "Use at least 10 characters."; return; }
+    try { await api("/api/auth/password", { method: "POST", json: { current: f.current, new: f.new } }); toast("Password changed"); settingsView(); }
+    catch (err) { msg.textContent = err.message; }
+  });
 }
 
-route();
+// ---------- login ----------
+
+let authState = null, appStarted = false, loginShown = false;
+
+async function getAuthState() {
+  try { return await (await fetch("/api/auth/state", { cache: "no-store" })).json(); }
+  catch { return { signed_in: false, setup_needed: false, offline: true }; }
+}
+
+function startApp(st) {
+  authState = st;
+  loginShown = false;
+  $("#auth").hidden = true;
+  $("#auth").innerHTML = "";
+  $(".shell").hidden = false;
+  $("#signout").hidden = !!st.disabled;
+  if (!appStarted) { appStarted = true; setInterval(refreshStatus, 5000); }
+  refreshStatus();
+  route();
+}
+
+async function showLogin(st) {
+  if (loginShown) return;
+  loginShown = true;
+  st = st || await getAuthState();
+  if (st.signed_in) { loginShown = false; return; }
+  const setup = st.setup_needed;
+  const recording = activeRecorder && activeRecorder.state !== "idle";
+  $(".shell").hidden = true;
+  const box = $("#auth");
+  box.hidden = false;
+  box.innerHTML = `
+  <main class="auth-wrap">
+    <div class="auth-card">
+      <div class="brand"><img src="/static/icon.svg" width="36" height="36" alt=""><span>Earshot</span></div>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <h1 style="font-size:24px">${setup ? "Create your login" : "Sign in"}</h1>
+        ${setup ? `<p>Earshot will be reachable from the internet, so it needs a password. To prove you own this server, enter the setup code from the container log: <b>Unraid → Docker → Earshot icon → Logs</b>.</p>` : ""}
+        ${recording ? `<div class="warm" style="margin-top:4px">${ICON.info}<span>Your recording is still running. Sign in to keep uploading — nothing has been lost.</span></div>` : ""}
+      </div>
+      <form id="auth-form" novalidate>
+        ${setup ? `<label class="f">Setup code<input class="field mono" name="code" autocomplete="one-time-code" placeholder="XXXX-XXXX-XXXX" required spellcheck="false" autocapitalize="characters"></label>` : ""}
+        <label class="f">Username<input class="field" name="username" autocomplete="username" required autocapitalize="none" spellcheck="false" value="${setup ? "" : esc(localStorage.getItem("earshot-user") || "")}"></label>
+        <label class="f">Password<input class="field" name="password" type="password" autocomplete="${setup ? "new-password" : "current-password"}" required ${setup ? 'minlength="10"' : ""}></label>
+        ${setup ? `<label class="f">Password again<input class="field" name="confirm" type="password" autocomplete="new-password" required></label>
+          <p style="font-size:13px">At least 10 characters. A passphrase of a few random words is ideal.</p>`
+          : `<label class="check"><input type="checkbox" name="remember" checked>Keep me signed in on this device</label>`}
+        <div class="err auth-msg" id="auth-msg" role="alert"></div>
+        <button class="btn primary big" type="submit">${setup ? "Create login" : "Sign in"}</button>
+      </form>
+    </div>
+  </main>`;
+  const form = $("#auth-form"), msg = $("#auth-msg");
+  (form.querySelector("input:not([value]), input[value='']") || form.querySelector("input[type=password]")).focus();
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    msg.textContent = "";
+    const f = Object.fromEntries(new FormData(form));
+    if (setup && f.password !== f.confirm) { msg.textContent = "The two passwords don't match."; return; }
+    if (setup && f.password.length < 10) { msg.textContent = "Use at least 10 characters."; return; }
+    if (!f.username || !f.password) { msg.textContent = "Enter your username and password."; return; }
+    const btn = form.querySelector("button"); btn.disabled = true;
+    try {
+      const body = setup ? { code: f.code || "", username: f.username, password: f.password } : { username: f.username, password: f.password, remember: !!f.remember };
+      await api(setup ? "/api/auth/setup" : "/api/auth/login", { method: "POST", json: body });
+      try { localStorage.setItem("earshot-user", f.username); } catch {}
+      startApp(await getAuthState());
+      if (activeRecorder?.uploader) activeRecorder.uploader.pump();
+    } catch (err) {
+      msg.textContent = err.message;
+      btn.disabled = false;
+      form.querySelector("input[name=password]").select();
+    }
+  });
+}
+
+async function signOut() {
+  if (activeRecorder && activeRecorder.state !== "idle") { toast("Stop the recording before signing out", true); return; }
+  try { await api("/api/auth/logout", { method: "POST" }); } catch {}
+  if (cleanup) { try { cleanup(); } catch {} cleanup = null; }
+  showLogin();
+}
+$("#signout").addEventListener("click", signOut);
+
+(async () => {
+  const st = await getAuthState();
+  if (st.signed_in) startApp(st); else showLogin(st);
+})();

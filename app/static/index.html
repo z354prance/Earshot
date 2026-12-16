@@ -11,7 +11,8 @@
 <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
-<div class="shell">
+<div id="auth" hidden></div>
+<div class="shell" hidden>
   <nav class="side" aria-label="Main">
     <a class="brand" href="#/">
       <img src="/static/icon.svg" width="32" height="32" alt="">
@@ -32,6 +33,7 @@
       <div><span>Model</span><b class="mono">parakeet-tdt</b></div>
       <div><span>Storage</span><b id="sys-storage">—</b></div>
     </div>
+    <button class="signout" id="signout" hidden>Sign out</button>
   </nav>
   <div class="content" id="view"></div>
 </div>
