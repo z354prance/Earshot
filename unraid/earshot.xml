@@ -1,0 +1,42 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>Earshot</Name>
+  <Repository>ghcr.io/z354prance/earshot:latest</Repository>
+  <Registry>https://github.com/z354prance/Earshot/pkgs/container/earshot</Registry>
+  <Network>bridge</Network>
+  <MyIP/>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/z354prance/Earshot/issues</Support>
+  <Project>https://github.com/z354prance/Earshot</Project>
+  <Overview>Earshot records meetings (any meeting that runs in a browser tab: Jitsi, Google Meet, Zoom web, Teams web) and voice dictations, then transcribes them on this server with speaker labels. Everything runs locally on the CPU — no cloud, no API keys.&#xD;
+&#xD;
+Speech: NVIDIA Parakeet TDT 0.6B v2 (English) via sherpa-onnx. Speakers: pyannote segmentation + WeSpeaker.&#xD;
+&#xD;
+IMPORTANT: browsers only allow microphone and tab capture over HTTPS. Open Earshot through a reverse proxy with a certificate (e.g. Zoraxy), not http://[IP]:port.&#xD;
+&#xD;
+First start downloads about 1.2 GB of speech models into the app data folder.</Overview>
+  <Category>Productivity: Tools:</Category>
+  <WebUI>http://[IP]:[PORT:8765]/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/z354prance/Earshot/main/unraid/earshot.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/z354prance/Earshot/main/unraid/earshot.png</Icon>
+  <ExtraParams/>
+  <PostArgs/>
+  <CPUset/>
+  <DateInstalled/>
+  <DonateText/>
+  <DonateLink/>
+  <Requires>A reverse proxy with HTTPS (e.g. Zoraxy) for recording to work in the browser.</Requires>
+  <Config Name="Web UI port" Target="8765" Default="8765" Mode="tcp" Description="Port for the web app. Point your Zoraxy proxy rule at [IP]:this port." Type="Port" Display="always" Required="true" Mask="false">8765</Config>
+  <Config Name="App data" Target="/data" Default="/mnt/user/appdata/earshot" Mode="rw" Description="Speech models (~1.2 GB), recordings and the notes database." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/earshot</Config>
+  <Config Name="Model precision" Target="MODEL_PRECISION" Default="fp16|int8" Mode="" Description="fp16 = most accurate (default), needs ~4-5 GB RAM while transcribing. int8 = about 30% faster, ~1-2 GB RAM, very slightly less accurate. Changing it downloads the other model on next start." Type="Variable" Display="always" Required="false" Mask="false">fp16</Config>
+  <Config Name="CPU threads" Target="THREADS" Default="" Mode="" Description="CPU threads used for transcription. Blank = half your cores. Pin cores with Unraid CPU pinning if you want to protect other containers." Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="Speaker threshold" Target="DIARIZATION_THRESHOLD" Default="0.5" Mode="" Description="Speaker detection when the number of people isn't given. Lower finds more speakers, higher merges similar voices. 0.4-0.6 is the useful range." Type="Variable" Display="advanced" Required="false" Mask="false">0.5</Config>
+  <Config Name="Decoding" Target="DECODING" Default="modified_beam_search|greedy_search" Mode="" Description="modified_beam_search (default) is a little more accurate; greedy_search is a little faster." Type="Variable" Display="advanced" Required="false" Mask="false">modified_beam_search</Config>
+  <Config Name="Keep audio (days)" Target="KEEP_AUDIO_DAYS" Default="0" Mode="" Description="Delete recordings' audio after this many days. Transcripts are always kept. 0 = keep audio forever." Type="Variable" Display="always" Required="false" Mask="false">0</Config>
+  <Config Name="Login user" Target="AUTH_USER" Default="" Mode="" Description="Optional. With a password set, the browser asks for a login. Leave both blank if Zoraxy already protects it." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Login password" Target="AUTH_PASSWORD" Default="" Mode="" Description="Optional password for the login prompt." Type="Variable" Display="advanced" Required="false" Mask="true"/>
+  <Config Name="Time zone" Target="TZ" Default="America/Chicago" Mode="" Description="Used for note titles and export dates." Type="Variable" Display="advanced" Required="false" Mask="false">America/Chicago</Config>
+  <Config Name="PUID" Target="PUID" Default="99" Mode="" Description="User ID that owns the app data files." Type="Variable" Display="advanced" Required="false" Mask="false">99</Config>
+  <Config Name="PGID" Target="PGID" Default="100" Mode="" Description="Group ID that owns the app data files." Type="Variable" Display="advanced" Required="false" Mask="false">100</Config>
+</Container>

@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Earshot</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/static/icon-512.png">
+<meta name="theme-color" content="#0F1115">
+<link rel="stylesheet" href="/static/fonts.css">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<div class="shell">
+  <nav class="side" aria-label="Main">
+    <a class="brand" href="#/">
+      <img src="/static/icon.svg" width="32" height="32" alt="">
+      <span>Earshot</span>
+    </a>
+    <div class="nav">
+      <a href="#/" data-nav="notes">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 4h11l3 3v13H5z"/><path d="M9 10h7M9 14h7M9 18h4"/></svg>Notes</a>
+      <a href="#/record" data-nav="record">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="5" width="13" height="14" rx="2"/><path d="M16 10l5-3v10l-5-3"/></svg>Record meeting</a>
+      <a href="#/dictate" data-nav="dictate">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>Dictate</a>
+      <a href="#/settings" data-nav="settings">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg>Settings</a>
+    </div>
+    <div class="sysbox" id="sysbox" aria-live="polite">
+      <div><span>Queue</span><b id="sys-queue">—</b></div>
+      <div><span>Model</span><b class="mono">parakeet-tdt</b></div>
+      <div><span>Storage</span><b id="sys-storage">—</b></div>
+    </div>
+  </nav>
+  <div class="content" id="view"></div>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>
