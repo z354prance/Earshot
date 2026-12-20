@@ -39,9 +39,13 @@ CREATE TABLE IF NOT EXISTS recordings (
 CREATE INDEX IF NOT EXISTS idx_rec_created ON recordings(created_at);
 CREATE INDEX IF NOT EXISTS idx_rec_status ON recordings(status);
 CREATE INDEX IF NOT EXISTS idx_rec_parent ON recordings(parent_id);
+CREATE TABLE IF NOT EXISTS settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 """
 
-JSON_FIELDS = ("speakers", "segments")
+JSON_FIELDS = ("speakers", "segments", "summary")
 
 
 def init() -> None:
@@ -58,6 +62,14 @@ def init() -> None:
         # When the transcription last finished; audio is deleted a set time after it.
         _conn.execute("ALTER TABLE recordings ADD COLUMN finished_at REAL")
         _conn.execute("UPDATE recordings SET finished_at = updated_at WHERE status IN ('ready', 'failed')")
+    if "summary" not in cols:
+        # AI summary of the whole note (JSON), and where it is in its own queue:
+        # NULL (none) | queued | running | ready | failed
+        _conn.execute("ALTER TABLE recordings ADD COLUMN summary TEXT")
+        _conn.execute("ALTER TABLE recordings ADD COLUMN summary_status TEXT")
+        _conn.execute("ALTER TABLE recordings ADD COLUMN summary_stage TEXT")
+        _conn.execute("ALTER TABLE recordings ADD COLUMN summary_error TEXT")
+        _conn.execute("ALTER TABLE recordings ADD COLUMN summary_queued_at REAL")
 
 
 @contextmanager
@@ -72,7 +84,10 @@ def _row(r: sqlite3.Row | None) -> dict | None:
     d = dict(r)
     for f in JSON_FIELDS:
         if f in d:  # queries may select only some columns
-            d[f] = json.loads(d[f] or ("{}" if f == "speakers" else "[]"))
+            if f == "summary":
+                d[f] = json.loads(d[f]) if d[f] else None
+            else:
+                d[f] = json.loads(d[f] or ("{}" if f == "speakers" else "[]"))
     return d
 
 
@@ -93,7 +108,7 @@ def create(**fields) -> dict:
 def update(rid: str, **fields) -> None:
     fields["updated_at"] = time.time()
     for f in JSON_FIELDS:
-        if f in fields:
+        if f in fields and not (f == "summary" and fields[f] is None):
             fields[f] = json.dumps(fields[f])
     sets = ", ".join(f"{k} = ?" for k in fields)
     with cursor() as c:
@@ -128,4 +143,18 @@ def add_chunk(rid: str, size: int) -> None:
             "UPDATE recordings SET chunk_count = chunk_count + 1, bytes = bytes + ?, "
             "last_chunk_at = ?, updated_at = ? WHERE id = ?",
             (size, now, now, rid),
+        )
+
+
+def get_setting(key: str, default: str | None = None) -> str | None:
+    with cursor() as c:
+        row = c.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+    return row[0] if row else default
+
+
+def set_setting(key: str, value: str) -> None:
+    with cursor() as c:
+        c.execute(
+            "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (key, value),
         )

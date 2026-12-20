@@ -7,6 +7,7 @@ Record meetings and dictate notes in your browser, and get speaker-labelled tran
 - **Meetings:** works with any meeting that runs in a browser tab (Jitsi, Google Meet, Zoom web, Teams web…). Your mic and the meeting tab are recorded as separate channels, so your own lines are always labelled correctly.
 - **Dictation:** mic-only quick notes. You can add new dictations onto an existing note.
 - **Upload:** transcribe an audio or video file you already have.
+- **AI summaries:** each meeting gets a short recap, decisions and action items at the top, written by a small language model that runs on your server's CPU. Nothing leaves your server. Turn it off in Settings, or make one for any note from its ⋯ menu.
 - **Transcripts:** timestamps, speaker names you can rename, inline editing, click-to-play, search across everything, and export to Markdown or text.
 
 Speech recognition uses **NVIDIA Parakeet TDT 0.6B v2** (English) through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx). Speaker labels use pyannote segmentation with WeSpeaker embeddings. All of it runs in one container.
@@ -18,6 +19,17 @@ Speech recognition uses **NVIDIA Parakeet TDT 0.6B v2** (English) through [sherp
 3. **Speech is cut where the speaker changes**, then grouped into windows of up to 25 seconds. Longer windows give the model more context, which recovers short words that get lost in tiny clips.
 4. **The fp16 model with beam-search decoding** by default, rather than the faster int8 model with greedy decoding.
 5. **Optional speaker count:** enter how many people are on the call (or re-transcribe later with a count) and speaker detection doesn't have to guess.
+
+## AI summaries
+
+Summaries use **Qwen3.5 4B** (Apache-2.0, 4-bit) through llama.cpp, inside the same container. The 2.7 GB model file downloads into `/data/models/summary` the first time a summary is made.
+
+- It runs after transcription, in the same queue, and never at the same time as the speech models, so peak RAM doesn't go up: about **3.5 GB** while writing a summary, freed after `UNLOAD_AFTER_MINUTES`.
+- Expect roughly **1 to 2 minutes** for a short meeting on 4 cores, and longer for long ones. Meetings too long for one pass (about an hour at the default `SUMMARY_CONTEXT`) are summarized in parts, then combined.
+- **Settings → AI summaries** turns automatic summaries on or off. **⋯ → Regenerate summary** remakes one, for example after you've named speakers or fixed lines. The recap is also shown in the notes list, searched, and included in `.md` and `.txt` exports.
+- Dictations aren't summarized automatically; use ⋯ → Summarize on one.
+- Needs an x86-64 CPU with AVX2 (most from 2013 on). On anything else the setting is disabled.
+- Summaries are a convenience, and small models can miss or misread things. The transcript is the record.
 
 ## Install on Unraid
 
@@ -69,6 +81,9 @@ Then set **Repository** in the template to `earshot:latest`. Unraid will show "n
 | `KEEP_AUDIO_HOURS` | `24` | Audio is deleted this many hours after its transcription finishes. Only the transcript is kept. |
 | `AUTH_DISABLED` | `false` | Turn off Earshot's login. Only when an SSO proxy already requires a login. |
 | `FORWARDED_ALLOW_IPS` | private networks | Proxies trusted to pass the real visitor IP (used for lockouts). |
+| `SUMMARIES` | `true` | Starting value of the Settings toggle for automatic meeting summaries. Changing the toggle in the app overrides it. |
+| `SUMMARY_CONTEXT` | `16384` | Tokens the summary model reads at once. Higher handles longer meetings in one pass but uses more RAM. |
+| `SUMMARY_MODEL_URL` | Qwen3.5 4B Q4_K_M | Any chat-capable GGUF file URL, if you want a different model. |
 | `UNLOAD_AFTER_MINUTES` | `5` | Free the models' RAM after this many idle minutes. |
 | `TZ` | `America/Chicago` | Used for note titles and exports. |
 | `PUID` / `PGID` | `99` / `100` | Owner of the files in app data. |
@@ -77,7 +92,7 @@ Then set **Repository** in the template to `earshot:latest`. Unraid will show "n
 
 Transcription runs after you press Stop, one recording at a time, in a queue. On CPU, expect roughly **a third to a half of the meeting's length** with the default settings on a modern 8-core server, and less with `MODEL_PRECISION=int8` or `DECODING=greedy_search`. Short dictations are usually ready in a few seconds.
 
-**RAM:** while transcribing, the fp16 model uses about **4–5 GB** (the CPU expands it to full precision in memory). `int8` uses about **1–2 GB**. The models are unloaded after 5 idle minutes (`UNLOAD_AFTER_MINUTES`), so Earshot sits at well under 200 MB between jobs.
+**RAM:** summaries peak at about 3.5 GB (see above). While transcribing, the fp16 model uses about **4–5 GB** (the CPU expands it to full precision in memory). `int8` uses about **1–2 GB**. The models are unloaded after 5 idle minutes (`UNLOAD_AFTER_MINUTES`), so Earshot sits at well under 200 MB between jobs.
 
 ## Tips for best results
 
@@ -94,7 +109,7 @@ Everything lives in `/data` (your app data share):
 ```
 /data/earshot.db     notes, transcripts, speaker names (SQLite)
 /data/audio/<id>/    recorded audio (Opus), deleted 24 h after transcription
-/data/models/        speech models
+/data/models/        speech models and the summary model
 ```
 
 ## Development
