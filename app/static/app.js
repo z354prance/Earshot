@@ -231,7 +231,7 @@ function noteRow(r) {
   const meta = [r.duration ? clock(r.duration) : "", mtg && r.speaker_count ? `${r.speaker_count} speaker${r.speaker_count === 1 ? "" : "s"}` : "", r.part_count > 1 ? `${r.part_count} parts` : ""].filter(Boolean).join(" · ");
   return `<a class="row" href="#/note/${r.id}">
     <div class="tag ${mtg ? "mtg" : "dic"}">${mtg ? "MTG" : "DIC"}</div>
-    <div class="mid"><div class="t">${esc(r.title)}</div><div class="s">${esc(r.snippet || "No speech was detected.")}</div></div>
+    <div class="mid"><div class="t">${esc(r.title)}</div><div class="s">${esc(r.recap || r.snippet || "No speech was detected.")}</div></div>
     <div class="end"><span>${when(r.created_at)}</span><span class="mono">${meta}</span></div></a>`;
 }
 
@@ -643,19 +643,41 @@ function dictCard(d) {
 
 // ---------- note / transcript ----------
 
+function summaryText(sm) {
+  const out = [];
+  if (sm.recap) out.push(sm.recap, "");
+  if (sm.decisions?.length) out.push("Decisions:", ...sm.decisions.map((d) => `- ${d}`), "");
+  if (sm.action_items?.length) out.push("Action items:", ...sm.action_items.map((a) => `- ${a.task}${actionMeta(a) ? ` (${actionMeta(a)})` : ""}`), "");
+  return out.join("\n").trim();
+}
+
+function actionMeta(a) {
+  return [a.owner, a.due ? `due ${a.due}` : ""].filter(Boolean).join(" · ");
+}
+
 function noteView(id) {
-  let rec = null, alive = true, poll = null, curPart = null, raf = null;
+  let rec = null, alive = true, poll = null, curPart = null, raf = null, summaryStale = false;
   const audio = new Audio();
   audio.preload = "metadata";
 
   view.innerHTML = `<div class="bar"><a class="back" href="#/">${ICON.back}Notes</a></div><div class="page"><div class="muted">Loading…</div></div>`;
 
   async function load() {
+    const prev = rec;
     try { rec = await api(`/api/recordings/${id}`); }
     catch (e) { view.innerHTML = `<div class="bar"><a class="back" href="#/">${ICON.back}Notes</a></div><div class="page"><div class="err">${esc(e.message)}</div></div>`; return; }
     if (!alive) return;
-    render();
-    const busy = rec.parts.some((p) => p.status === "queued" || p.status === "processing" || p.status === "recording");
+    // While only the summary is being written, update just its card so typing
+    // speaker names or fixing lines isn't interrupted by a full redraw.
+    const partsKey = (r) => r.parts.map((p) => `${p.id}:${p.status}`).join(",");
+    if (prev && $("#summary") && partsKey(prev) === partsKey(rec) && rec.parts.every((p) => p.status === "ready" || p.status === "failed")) {
+      rec = { ...rec, title: prev.title, speakers: prev.speakers, parts: prev.parts };
+      redrawSummary();
+    } else {
+      render();
+    }
+    const busy = rec.parts.some((p) => p.status === "queued" || p.status === "processing" || p.status === "recording")
+      || rec.summary_status === "queued" || rec.summary_status === "running";
     clearTimeout(poll);
     if (busy) poll = setTimeout(load, 2000);
   }
@@ -696,12 +718,58 @@ function noteView(id) {
         <p class="muted" style="margin:4px 0 0;font-size:12px;line-height:1.5">Names apply to the whole transcript and the Markdown export.</p>
       </aside>` : ""}
       <section class="lines" id="lines">
+        ${summaryCard()}
         ${pending.map(pendingCard).join("")}
         ${rec.parts.map((p, pi) => `${pi > 0 ? `<div class="divider">Added ${esc(when(p.created_at))}</div>` : ""}${p.segments.map((s, i) => lineHtml(p, s, i, mtg)).join("")}`).join("")}
         ${!allSegs.length && !pending.length ? `<div class="empty">No speech was detected in this recording.</div>` : ""}
       </section>
     </div>`;
     wire();
+  }
+
+  function summaryCard() {
+    const st = rec.summary_status, sm = rec.summary;
+    const working = st === "queued" || st === "running";
+    const transcribing = rec.parts.some((p) => p.status !== "ready" && p.status !== "failed");
+    let status = "";
+    if (working) {
+      const label = st === "queued" ? `Waiting in queue${rec.summary_position > 1 ? ` (#${rec.summary_position})` : ""}` : esc(rec.summary_stage || "Working");
+      status = `<div class="sum-status">${ICON.spin}<span>${sm ? "Rewriting the summary" : "Writing a summary"} · ${label}</span></div>`;
+    } else if (st === "failed") {
+      status = `<div class="err">The summary failed: ${esc(rec.summary_error || "unknown error")} <button class="btn sm" data-summarize style="margin-left:8px">Try again</button></div>`;
+    }
+    if (!sm) {
+      if (status) return `<div id="summary" class="summary">${status}</div>`;
+      if (rec.kind !== "meeting" || transcribing || !rec.parts.some((p) => p.segments.length)) return `<div id="summary" hidden></div>`;
+      return `<div id="summary" class="summary empty-sum"><span class="muted">No summary for this meeting yet.</span><button class="btn sm" data-summarize>Summarize</button></div>`;
+    }
+    const secs = sm.seconds ? ` in ${sm.seconds < 90 ? `${Math.round(sm.seconds)} s` : `${Math.round(sm.seconds / 60)} min`}` : "";
+    return `<div id="summary" class="summary${working ? " dim" : ""}">
+      ${status}
+      <div class="sum-head"><span class="label">Summary</span>
+        <div class="actions"><button class="btn sm" id="sum-copy">Copy</button>${working ? "" : `<button class="btn sm" data-summarize>Regenerate</button>`}</div></div>
+      ${summaryStale && !working ? `<div class="sum-note">Names or lines changed since this was written. Regenerate to update it.</div>` : ""}
+      ${sm.recap ? `<p class="recap">${esc(sm.recap)}</p>` : ""}
+      ${sm.decisions?.length ? `<div class="label">Decisions</div><ul class="sum-list">${sm.decisions.map((d) => `<li>${esc(d)}</li>`).join("")}</ul>` : ""}
+      ${sm.action_items?.length ? `<div class="label">Action items</div><ul class="sum-list todo">${sm.action_items.map((a) => `<li><span>${esc(a.task)}</span>${actionMeta(a) ? `<span class="who">${esc(actionMeta(a))}</span>` : ""}</li>`).join("")}</ul>` : ""}
+      ${!sm.decisions?.length && !sm.action_items?.length ? `<div class="muted" style="font-size:13px">No decisions or action items were found.</div>` : ""}
+      <div class="sum-foot">Written on this server by ${esc(sm.model || "a local model")}${secs}. AI summaries can miss or misread things; the transcript below is the record.</div>
+    </div>`;
+  }
+
+  function redrawSummary() {
+    const el = $("#summary");
+    if (el) { el.outerHTML = summaryCard(); $("#sum-copy")?.addEventListener("click", () => copyText(summaryText(rec.summary))); }
+  }
+
+  async function requestSummary() {
+    try {
+      rec = { ...rec, ...(await api(`/api/recordings/${rec.id}/summary`, { method: "POST" })) };
+      summaryStale = false;
+      redrawSummary();
+      toast("Summary queued");
+      clearTimeout(poll); poll = setTimeout(load, 1500);
+    } catch (err) { toast(err.message, true); }
   }
 
   function audioNotice() {
@@ -730,12 +798,18 @@ function noteView(id) {
         <span class="tt" contenteditable="plaintext-only" spellcheck="true" data-edit="${part.id}:${i}">${esc(s.text)}</span></div></div>`;
   }
 
+  function canSummarize() {
+    const working = rec.summary_status === "queued" || rec.summary_status === "running";
+    return !working && rec.parts.every((p) => p.status === "ready" || p.status === "failed") && rec.parts.some((p) => p.segments.length);
+  }
+
   function wire() {
     const mtg = rec.kind === "meeting";
     $("#ttl").addEventListener("change", async (e) => {
       const t = e.target.value.trim(); if (!t) return;
       try { await api(`/api/recordings/${rec.id}`, { method: "PATCH", json: { title: t } }); rec.title = t; toast("Renamed"); } catch (err) { toast(err.message, true); }
     });
+    $("#sum-copy")?.addEventListener("click", () => copyText(summaryText(rec.summary)));
     $("#copy").addEventListener("click", async () => copyText((await api(`/api/recordings/${rec.id}/export.txt`)).split("\n").slice(3).join("\n").trim()));
     $("#more").addEventListener("click", (e) => {
       e.stopPropagation();
@@ -747,7 +821,13 @@ function noteView(id) {
         <a role="menuitem" href="/api/recordings/${rec.id}/export.txt">Export .txt</a>
         ${rec.parts[0].has_audio ? `<a role="menuitem" href="/api/recordings/${rec.id}/audio" download="${esc(rec.title)}.webm">Download audio</a>` : ""}
         ${rec.parts[0].has_audio && rec.status !== "processing" && rec.status !== "queued" ? `<button role="menuitem" data-retry="${rec.id}">Transcribe again</button>${mtg ? `<button role="menuitem" id="recount">Transcribe again with a speaker count…</button>` : ""}` : ""}
+        ${canSummarize() ? `<button role="menuitem" data-summarize>${rec.summary ? "Regenerate summary" : "Summarize"}</button>` : ""}
+        ${rec.summary && rec.summary_status !== "running" ? `<button role="menuitem" id="sum-del">Remove summary</button>` : ""}
         <button role="menuitem" class="danger" id="del">Delete note</button></div>`);
+      $("#sum-del")?.addEventListener("click", async () => {
+        try { rec = { ...rec, ...(await api(`/api/recordings/${rec.id}/summary`, { method: "DELETE" })) }; redrawSummary(); toast("Summary removed"); }
+        catch (err) { toast(err.message, true); }
+      });
       $("#recount")?.addEventListener("click", async () => {
         const n = parseInt(prompt("How many people were on the call, including you?", rec.num_speakers || ""), 10);
         if (!n || n < 1 || n > 20) return;
@@ -762,6 +842,7 @@ function noteView(id) {
     view.querySelectorAll("[data-spk]").forEach((inp) => inp.addEventListener("change", async () => {
       try {
         rec = { ...rec, ...(await api(`/api/recordings/${rec.id}`, { method: "PATCH", json: { speaker_names: { [inp.dataset.spk]: inp.value } } })) };
+        if (rec.summary && !summaryStale) { summaryStale = true; redrawSummary(); }
         view.querySelectorAll(".line").forEach((ln) => {
           const nm = ln.querySelector(".nm"); if (!nm) return;
           const part = rec.parts.find((p) => p.id === ln.dataset.part);
@@ -777,7 +858,10 @@ function noteView(id) {
         const text = el.textContent.trim();
         if (text === original.trim()) return;
         const [pid, idx] = el.dataset.edit.split(":");
-        try { await api(`/api/recordings/${pid}/segments/${idx}`, { method: "PUT", json: { text } }); toast("Saved"); } catch (err) { toast(err.message, true); }
+        try {
+          await api(`/api/recordings/${pid}/segments/${idx}`, { method: "PUT", json: { text } }); toast("Saved");
+          if (rec.summary && !summaryStale) { summaryStale = true; redrawSummary(); }
+        } catch (err) { toast(err.message, true); }
       });
     });
     const play = $("#play");
@@ -799,6 +883,7 @@ function noteView(id) {
 
   view.addEventListener("click", async (e) => {
     if (!e.target.closest(".menu")) view.querySelectorAll(".menu-pop").forEach((m) => m.remove());
+    if (e.target.closest("[data-summarize]")) { view.querySelectorAll(".menu-pop").forEach((m) => m.remove()); requestSummary(); return; }
     const r = e.target.closest("[data-retry]");
     if (r) {
       try { await api(`/api/recordings/${r.dataset.retry}/retry`, { method: "POST" }); toast("Queued for transcription"); load(); } catch (err) { toast(err.message, true); }
@@ -873,6 +958,13 @@ async function settingsView() {
       <div class="kv"><span>CPU threads</span><b>${s.threads}</b></div>
       <div class="kv"><span>Speaker threshold</span><b>${s.diarization_threshold}</b></div>
       <div class="kv"><span>In queue</span><b>${s.queued + s.processing}</b></div></div>
+    <div class="card"><div style="font-weight:600">AI summaries</div>
+      <label class="check"><input type="checkbox" id="sum-on" ${s.summaries.enabled ? "checked" : ""} ${s.summaries.unsupported ? "disabled" : ""}>
+        <span>Summarize meetings automatically: a short recap, decisions and action items at the top of each transcript.</span></label>
+      ${s.summaries.unsupported ? `<div class="err" style="font-size:13px">${esc(s.summaries.unsupported)}</div>` : ""}
+      <div class="kv"><span>Model</span><b class="mono" style="font-size:12px">${esc(s.summaries.model)}</b></div>
+      <div class="kv"><span>Model file</span><b>${s.summaries.downloaded ? "Downloaded" : "Downloads on first use (2.7 GB)"}</b></div>
+      <p class="muted" style="margin:0;font-size:12px;line-height:1.5">Runs on this server's CPU after transcription, never at the same time, so it doesn't add to peak RAM. Any note can also be summarized from its ⋯ menu.</p></div>
     <div class="card"><div style="font-weight:600">Storage</div>
       <div class="kv"><span>Audio + notes</span><b>${bytes(s.storage_bytes)}</b></div>
       <div class="kv"><span>Keep audio for</span><b>${s.keep_audio_hours ? `${s.keep_audio_hours} h after transcribing` : "Forever"}</b></div>
@@ -902,8 +994,13 @@ async function settingsView() {
     <code>THREADS</code> (CPU threads for transcription),
     <code>DIARIZATION_THRESHOLD</code> (lower finds more speakers, higher merges them; default 0.5),
     <code>KEEP_AUDIO_HOURS</code> (hours after transcription before audio is deleted; transcripts are kept; default 24),
+    <code>SUMMARY_CONTEXT</code> (tokens the summary model reads at once; default 16384, longer meetings are summarized in parts),
     and <code>AUTH_DISABLED</code> (turn the login off when an SSO proxy handles it).
   </div>`;
+  $("#sum-on")?.addEventListener("change", async (e) => {
+    try { const r = await api("/api/settings", { method: "PATCH", json: { summaries: e.target.checked } }); toast(r.summaries ? "Meetings will be summarized automatically" : "Automatic summaries are off"); }
+    catch (err) { e.target.checked = !e.target.checked; toast(err.message, true); }
+  });
   $("#out-me")?.addEventListener("click", signOut);
   $("#out-others")?.addEventListener("click", async () => {
     try { const r = await api("/api/auth/logout-others", { method: "POST" }); toast(`Signed out ${r.ended} other device${r.ended === 1 ? "" : "s"}`); settingsView(); }

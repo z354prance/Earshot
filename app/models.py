@@ -25,11 +25,10 @@ def _present(spec) -> bool:
     return p.is_file() and p.stat().st_size > 0
 
 
-def _download(name: str, spec) -> None:
-    url = spec["url"]
-    tmp = config.MODELS_DIR / (Path(url).name + ".part")
-    state["current"] = spec["label"]
-    state["progress"] = 0.0
+def download_file(url: str, dest: Path, on_progress=None) -> Path:
+    """Download url to dest + ".part" and return that temp path. on_progress(frac) is called as it goes."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.parent / (Path(url).name + ".part")
     log.info("Downloading %s", url)
     with urllib.request.urlopen(url, timeout=60) as resp, open(tmp, "wb") as out:
         total = int(resp.headers.get("Content-Length") or 0)
@@ -40,8 +39,19 @@ def _download(name: str, spec) -> None:
                 break
             out.write(chunk)
             done += len(chunk)
-            if total:
-                state["progress"] = done / total
+            if total and on_progress:
+                on_progress(done / total)
+    if total and done < total:
+        tmp.unlink(missing_ok=True)
+        raise RuntimeError(f"Download of {Path(url).name} was cut short")
+    return tmp
+
+
+def _download(name: str, spec) -> None:
+    url = spec["url"]
+    state["current"] = spec["label"]
+    state["progress"] = 0.0
+    tmp = download_file(url, config.MODELS_DIR / Path(url).name, lambda f: state.__setitem__("progress", f))
     if spec["archive"]:
         log.info("Unpacking %s", spec["label"])
         with tarfile.open(tmp, "r:bz2") as tar:

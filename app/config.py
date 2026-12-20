@@ -46,6 +46,19 @@ DECODING = os.environ.get("DECODING", "modified_beam_search")
 if DECODING not in ("modified_beam_search", "greedy_search"):
     DECODING = "modified_beam_search"
 
+# ---------- AI summaries ----------
+# Default for the Settings toggle: summarize meetings automatically after transcription.
+SUMMARIES_DEFAULT = os.environ.get("SUMMARIES", "true").strip().lower() not in ("0", "false", "no", "off")
+# Context window for the summary model, in tokens. Longer transcripts are summarized
+# in parts and then combined. 16k fits about 75 minutes of talk in one pass.
+SUMMARY_CONTEXT = max(4096, _int("SUMMARY_CONTEXT", 16384))
+# Qwen3.5 4B (Apache-2.0), 4-bit. Any chat GGUF works here via SUMMARY_MODEL_URL.
+SUMMARY_MODEL_URL = os.environ.get(
+    "SUMMARY_MODEL_URL",
+    "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf",
+)
+SUMMARY_MODEL_PATH = MODELS_DIR / "summary" / SUMMARY_MODEL_URL.rstrip("/").rsplit("/", 1)[-1]
+
 RELEASES = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
 # fp16 = most accurate (default). int8 = ~30% faster, very slightly less accurate.
 _ASR_CHOICES = {

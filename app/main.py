@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Res
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import auth, config, db, models, worker
+from . import auth, config, db, models, summarize, worker
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("earshot")
@@ -104,19 +104,12 @@ def _summary(rec: dict) -> dict:
         "snippet": snippet[:300],
         "processing_secs": rec["processing_secs"],
         "part_count": 1 + (db.scalar("SELECT COUNT(*) FROM recordings WHERE parent_id = ?", (rec["id"],)) or 0),
+        "summary_status": rec.get("summary_status"),
+        "recap": (rec.get("summary") or {}).get("recap") or None,
     }
 
 
-def _speaker_name(rec: dict, sid: str) -> str:
-    info = rec["speakers"].get(sid) or {}
-    if info.get("name"):
-        return info["name"]
-    try:
-        if sid == "me":
-            return "Me"
-        return f"Speaker {int(sid.split('_')[1]) + 1}"
-    except (IndexError, ValueError):
-        return "Speaker"
+_speaker_name = summarize.speaker_name
 
 
 def _parts(rec: dict) -> list[dict]:
@@ -148,8 +141,23 @@ def _full(rec: dict) -> dict:
         num_speakers=rec["num_speakers"],
         parts=parts,
         upload_name=rec["upload_name"],
+        summary=rec.get("summary"),
+        summary_stage=rec.get("summary_stage"),
+        summary_error=rec.get("summary_error"),
+        summary_position=_summary_position(rec["id"]),
     )
     return out
+
+
+def _summary_position(rid: str) -> int | None:
+    """Place in the summary queue, counting transcriptions that run first."""
+    rows = db.query("SELECT id FROM recordings WHERE summary_status = 'queued' ORDER BY summary_queued_at")
+    for i, r in enumerate(rows):
+        if r["id"] == rid:
+            ahead = db.scalar("SELECT COUNT(*) FROM recordings WHERE status IN ('queued', 'processing')") or 0
+            running = db.scalar("SELECT COUNT(*) FROM recordings WHERE summary_status = 'running'") or 0
+            return i + 1 + ahead + running
+    return None
 
 
 def _queue_position(rid: str) -> int | None:
@@ -307,7 +315,25 @@ def status():
         "processing": db.scalar("SELECT COUNT(*) FROM recordings WHERE status = 'processing'"),
         "storage_bytes": size(config.AUDIO_DIR) + (config.DB_PATH.stat().st_size if config.DB_PATH.exists() else 0),
         "model_bytes": size(config.MODELS_DIR),
+        "summaries": {
+            "enabled": summarize.enabled(),
+            "unsupported": summarize.unsupported_reason(),
+            "model": config.SUMMARY_MODEL_PATH.stem,
+            "downloaded": summarize.model_downloaded(),
+            "context": config.SUMMARY_CONTEXT,
+        },
     }
+
+
+class SettingsBody(BaseModel):
+    summaries: bool | None = None
+
+
+@app.patch("/api/settings")
+def update_settings(body: SettingsBody):
+    if body.summaries is not None:
+        summarize.set_enabled(body.summaries)
+    return {"summaries": summarize.enabled()}
 
 
 @app.get("/api/recordings")
@@ -319,9 +345,9 @@ def list_recordings(kind: str = "", q: str = "", limit: int = 200):
         args.append(kind)
     if q.strip():
         like = f"%{q.strip()}%"
-        sql += (" AND (title LIKE ? OR search_text LIKE ? OR id IN "
+        sql += (" AND (title LIKE ? OR search_text LIKE ? OR summary LIKE ? OR id IN "
                 "(SELECT parent_id FROM recordings WHERE parent_id IS NOT NULL AND search_text LIKE ?))")
-        args += [like, like, like]
+        args += [like, like, like, like]
     sql += " ORDER BY created_at DESC LIMIT ?"
     args.append(max(1, min(limit, 1000)))
     return [_summary(r) for r in db.query(sql, args)]
@@ -509,6 +535,33 @@ def retry(rid: str, body: Retry | None = None):
     return _summary(db.get(rid))
 
 
+@app.post("/api/recordings/{rid}/summary")
+def request_summary(rid: str):
+    """Make (or remake) the AI summary. Works whether or not automatic summaries are on."""
+    rec = _get(rid)
+    if rec["parent_id"]:
+        rec = _get(rec["parent_id"])
+    reason = summarize.unsupported_reason()
+    if reason:
+        raise HTTPException(409, reason)
+    parts = _parts(rec)
+    if any(p["status"] in ("recording", "queued", "processing") for p in parts):
+        raise HTTPException(409, "Wait for the transcription to finish first")
+    if not summarize.transcript_lines(rec, parts):
+        raise HTTPException(409, "There's no transcript to summarize")
+    worker.queue_summary(rec["id"])
+    return _full(db.get(rec["id"]))
+
+
+@app.delete("/api/recordings/{rid}/summary")
+def delete_summary(rid: str):
+    rec = _get(rid)
+    if rec["summary_status"] == "running":
+        raise HTTPException(409, "The summary is being written right now")
+    db.update(rid, summary=None, summary_status=None, summary_stage=None, summary_error=None)
+    return _full(db.get(rid))
+
+
 @app.delete("/api/recordings/{rid}")
 def delete_recording(rid: str):
     rec = _get(rid)
@@ -574,6 +627,7 @@ def _export(rec: dict, fmt: str) -> str:
         lines += ["*" + " · ".join(meta) + "*", ""]
     else:
         lines += [rec["title"], when, ""]
+    lines += _export_summary(rec.get("summary"), fmt)
     for i, part in enumerate(_parts(rec)):
         if i > 0:
             added = datetime.fromtimestamp(part["created_at"]).strftime("%b %d, %I:%M %p")
@@ -590,6 +644,27 @@ def _export(rec: dict, fmt: str) -> str:
                 lines.append(seg["text"])
                 lines.append("")
     return "\n".join(lines).rstrip() + "\n"
+
+
+def _export_summary(summary: dict | None, fmt: str) -> list[str]:
+    if not summary:
+        return []
+    md = fmt == "md"
+    out = ["## Summary" if md else "SUMMARY", ""]
+    if summary.get("recap"):
+        out += [summary["recap"], ""]
+    if summary.get("decisions"):
+        out += ["### Decisions" if md else "Decisions:", ""]
+        out += [f"- {d}" for d in summary["decisions"]] + [""]
+    if summary.get("action_items"):
+        out += ["### Action items" if md else "Action items:", ""]
+        for a in summary["action_items"]:
+            extra = " · ".join(x for x in (a.get("owner"), f"due {a['due']}" if a.get("due") else "") if x)
+            box = "- [ ] " if md else "- "
+            out.append(f"{box}{a['task']}" + (f" ({extra})" if extra else ""))
+        out.append("")
+    out += ["## Transcript" if md else "TRANSCRIPT", ""]
+    return out
 
 
 @app.get("/api/recordings/{rid}/export.{fmt}")
