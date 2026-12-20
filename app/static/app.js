@@ -687,6 +687,7 @@ function noteView(id) {
       <span class="mono muted" id="dur" style="font-size:13px">${clock(rec.parts.find((p) => p.id === curPart)?.duration || 0)}</span>
       <button class="speed" id="speed">1×</button>
     </div>` : ""}
+    ${audioNotice()}
     <div class="tx">
       ${mtg && Object.keys(rec.speakers).length ? `<aside class="speakers">
         <div class="label">Speakers</div>
@@ -701,6 +702,17 @@ function noteView(id) {
       </section>
     </div>`;
     wire();
+  }
+
+  function audioNotice() {
+    const expiring = rec.parts.map((p) => p.audio_expires_at).filter(Boolean);
+    const gone = rec.parts.some((p) => p.audio_deleted);
+    const fmt = (ts) => new Date(ts * 1000).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
+    let text = "";
+    if (expiring.length) text = `Audio will be deleted ${fmt(Math.min(...expiring))}. The transcript stays.`;
+    else if (gone) text = "The audio has been deleted. Only the transcript is kept.";
+    if (!text) return "";
+    return `<div class="muted" style="font-size:12px;padding:8px 32px;border-bottom:1px solid var(--line)">${esc(text)}</div>`;
   }
 
   function pendingCard(p) {
@@ -863,7 +875,8 @@ async function settingsView() {
       <div class="kv"><span>In queue</span><b>${s.queued + s.processing}</b></div></div>
     <div class="card"><div style="font-weight:600">Storage</div>
       <div class="kv"><span>Audio + notes</span><b>${bytes(s.storage_bytes)}</b></div>
-      <div class="kv"><span>Keep audio for</span><b>${s.keep_audio_days ? `${s.keep_audio_days} days` : "Forever"}</b></div></div>
+      <div class="kv"><span>Keep audio for</span><b>${s.keep_audio_hours ? `${s.keep_audio_hours} h after transcribing` : "Forever"}</b></div>
+      <div class="kv"><span>Transcripts</span><b>Kept</b></div></div>
   </div>
   ${s.auth ? `<div class="settings">
     <div class="card"><div style="font-weight:600">Account</div>
@@ -888,7 +901,7 @@ async function settingsView() {
     <code>MODEL_PRECISION</code> (<code>fp16</code> most accurate, <code>int8</code> about 30% faster),
     <code>THREADS</code> (CPU threads for transcription),
     <code>DIARIZATION_THRESHOLD</code> (lower finds more speakers, higher merges them; default 0.5),
-    <code>KEEP_AUDIO_DAYS</code> (delete old audio but keep transcripts; 0 keeps everything),
+    <code>KEEP_AUDIO_HOURS</code> (hours after transcription before audio is deleted; transcripts are kept; default 24),
     and <code>AUTH_DISABLED</code> (turn the login off when an SSO proxy handles it).
   </div>`;
   $("#out-me")?.addEventListener("click", signOut);

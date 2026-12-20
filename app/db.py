@@ -54,6 +54,10 @@ def init() -> None:
     cols = {r[1] for r in _conn.execute("PRAGMA table_info(recordings)")}
     if "num_speakers" not in cols:
         _conn.execute("ALTER TABLE recordings ADD COLUMN num_speakers INTEGER")
+    if "finished_at" not in cols:
+        # When the transcription last finished; audio is deleted a set time after it.
+        _conn.execute("ALTER TABLE recordings ADD COLUMN finished_at REAL")
+        _conn.execute("UPDATE recordings SET finished_at = updated_at WHERE status IN ('ready', 'failed')")
 
 
 @contextmanager
@@ -67,7 +71,8 @@ def _row(r: sqlite3.Row | None) -> dict | None:
         return None
     d = dict(r)
     for f in JSON_FIELDS:
-        d[f] = json.loads(d[f] or ("{}" if f == "speakers" else "[]"))
+        if f in d:  # queries may select only some columns
+            d[f] = json.loads(d[f] or ("{}" if f == "speakers" else "[]"))
     return d
 
 

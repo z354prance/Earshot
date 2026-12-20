@@ -95,6 +95,7 @@ def process(rid: str) -> None:
         db.update(
             rid,
             status="ready",
+            finished_at=time.time(),
             progress=1.0,
             stage=None,
             duration=result["duration"],
@@ -106,7 +107,7 @@ def process(rid: str) -> None:
         log.info("Transcribed %s (%.0fs audio) in %.0fs", rid, result["duration"], time.time() - started)
     except Exception as exc:  # noqa: BLE001
         log.exception("Transcription failed for %s", rid)
-        db.update(rid, status="failed", stage=None, error=str(exc)[:500])
+        db.update(rid, status="failed", stage=None, error=str(exc)[:500], finished_at=time.time())
 
 
 def finalize_stale() -> None:
@@ -125,16 +126,39 @@ def finalize_stale() -> None:
             db.delete(rec["id"])
 
 
+def audio_expires_at(rec: dict) -> float | None:
+    if config.KEEP_AUDIO_HOURS <= 0 or rec.get("audio_deleted") or not rec.get("finished_at"):
+        return None
+    if rec["status"] not in ("ready", "failed"):
+        return None
+    return rec["finished_at"] + config.KEEP_AUDIO_HOURS * 3600
+
+
 def prune_audio() -> None:
-    if config.KEEP_AUDIO_DAYS <= 0:
+    """Delete audio once its transcript has been finished for KEEP_AUDIO_HOURS. Transcripts stay."""
+    if config.KEEP_AUDIO_HOURS <= 0:
         return
-    cutoff = time.time() - config.KEEP_AUDIO_DAYS * 86400
+    cutoff = time.time() - config.KEEP_AUDIO_HOURS * 3600
     for rec in db.query(
-        "SELECT * FROM recordings WHERE status = 'ready' AND audio_deleted = 0 AND created_at < ?",
+        "SELECT id FROM recordings WHERE status IN ('ready', 'failed') AND audio_deleted = 0 "
+        "AND finished_at IS NOT NULL AND finished_at < ?",
         (cutoff,),
     ):
         shutil.rmtree(rec_dir(rec["id"]), ignore_errors=True)
         db.update(rec["id"], audio_deleted=1)
+        log.info("Deleted audio for %s (transcript kept)", rec["id"])
+
+
+def housekeeping() -> None:
+    """Runs on its own, so audio is removed on time even during long jobs
+    or while models are still downloading."""
+    while True:
+        try:
+            finalize_stale()
+            prune_audio()
+        except Exception:  # noqa: BLE001
+            log.exception("Housekeeping failed")
+        time.sleep(60)
 
 
 def next_job() -> str | None:
@@ -146,16 +170,8 @@ def run() -> None:
     for rec in db.query("SELECT id FROM recordings WHERE status = 'processing'"):
         db.update(rec["id"], status="queued")
     models.wait_until_ready()
-    last_housekeeping = 0.0
     last_job = time.time()
     while True:
-        if time.time() - last_housekeeping > 60:
-            last_housekeeping = time.time()
-            try:
-                finalize_stale()
-                prune_audio()
-            except Exception:  # noqa: BLE001
-                log.exception("Housekeeping failed")
         rid = next_job()
         if rid:
             process(rid)
@@ -169,3 +185,4 @@ def run() -> None:
 
 def start() -> None:
     threading.Thread(target=run, name="worker", daemon=True).start()
+    threading.Thread(target=housekeeping, name="housekeeping", daemon=True).start()

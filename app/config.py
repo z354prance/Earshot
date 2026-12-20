@@ -28,8 +28,9 @@ THREADS = _int("THREADS", max(1, (os.cpu_count() or 2) // 2))
 # Speaker labelling: lower threshold = more speakers found.
 DIARIZATION_THRESHOLD = _float("DIARIZATION_THRESHOLD", 0.5)
 
-# Delete audio (never transcripts) older than this many days. 0 = keep forever.
-KEEP_AUDIO_DAYS = _int("KEEP_AUDIO_DAYS", 0)
+# Audio is deleted this many hours after its transcription finishes; the
+# transcript is kept. 0 = keep audio forever.
+KEEP_AUDIO_HOURS = max(0.0, _float("KEEP_AUDIO_HOURS", 24))
 
 # A recording that stops sending chunks for this long (tab closed, crash)
 # is finalised and transcribed automatically.

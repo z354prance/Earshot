@@ -66,7 +66,7 @@ Then set **Repository** in the template to `earshot:latest`. Unraid will show "n
 | `DECODING` | `modified_beam_search` | `greedy_search` is a little faster. |
 | `THREADS` | half your cores | CPU threads used for transcription. |
 | `DIARIZATION_THRESHOLD` | `0.5` | Used when the number of speakers isn't given. Lower finds more speakers, higher merges similar voices. |
-| `KEEP_AUDIO_DAYS` | `0` | Delete audio older than this. Transcripts are always kept. `0` keeps everything. |
+| `KEEP_AUDIO_HOURS` | `24` | Audio is deleted this many hours after its transcription finishes. Only the transcript is kept. |
 | `AUTH_DISABLED` | `false` | Turn off Earshot's login. Only when an SSO proxy already requires a login. |
 | `FORWARDED_ALLOW_IPS` | private networks | Proxies trusted to pass the real visitor IP (used for lockouts). |
 | `UNLOAD_AFTER_MINUTES` | `5` | Free the models' RAM after this many idle minutes. |
@@ -93,7 +93,7 @@ Everything lives in `/data` (your app data share):
 
 ```
 /data/earshot.db     notes, transcripts, speaker names (SQLite)
-/data/audio/<id>/    recorded audio (Opus)
+/data/audio/<id>/    recorded audio (Opus), deleted 24 h after transcription
 /data/models/        speech models
 ```
 

@@ -137,6 +137,8 @@ def _full(rec: dict) -> dict:
             "error": p["error"],
             "duration": p["duration"],
             "has_audio": not p["audio_deleted"] and worker.audio_path(p["id"]).exists(),
+            "audio_deleted": bool(p["audio_deleted"]),
+            "audio_expires_at": worker.audio_expires_at(p),
             "segments": p["segments"],
         })
     out = _summary(rec)
@@ -296,7 +298,7 @@ def status():
         "model_name": config.ASR_MODEL,
         "threads": config.THREADS,
         "decoding": config.DECODING,
-        "keep_audio_days": config.KEEP_AUDIO_DAYS,
+        "keep_audio_hours": config.KEEP_AUDIO_HOURS,
         "diarization_threshold": config.DIARIZATION_THRESHOLD,
         "auth": not auth.DISABLED,
         "username": (auth.user() or {}).get("username") if not auth.DISABLED else None,
