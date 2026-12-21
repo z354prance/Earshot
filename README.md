@@ -8,6 +8,7 @@ Record meetings and dictate notes in your browser, and get speaker-labelled tran
 - **Dictation:** mic-only quick notes. You can add new dictations onto an existing note.
 - **Upload:** transcribe an audio or video file you already have.
 - **AI summaries:** each meeting gets a short recap, decisions and action items at the top, written by a small language model that runs on your server's CPU. Nothing leaves your server. Turn it off in Settings, or make one for any note from its ⋯ menu.
+- **Notes library:** write your own notes, file them in nested folders, tag and pin them, and link them to one or more recordings. A note's tabs show the linked transcript and AI summary; click a timestamp chip in a note to jump to that moment, use "Cite" on a transcript line to add it to your note, and "Insert into note" or "Turn action items into checklist" to bring in a summary.
 - **Transcripts:** timestamps, speaker names you can rename, inline editing, click-to-play, search across everything, and export to Markdown or text.
 
 Speech recognition uses **NVIDIA Parakeet TDT 0.6B v2** (English) through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx). Speaker labels use pyannote segmentation with WeSpeaker embeddings. All of it runs in one container.
@@ -107,7 +108,7 @@ Transcription runs after you press Stop, one recording at a time, in a queue. On
 Everything lives in `/data` (your app data share):
 
 ```
-/data/earshot.db     notes, transcripts, speaker names (SQLite)
+/data/earshot.db     recordings, transcripts, notes, folders, tags (SQLite)
 /data/audio/<id>/    recorded audio (Opus), deleted 24 h after transcription
 /data/models/        speech models and the summary model
 ```

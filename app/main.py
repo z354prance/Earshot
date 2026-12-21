@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Res
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import auth, config, db, models, summarize, worker
+from . import auth, config, db, models, notes, summarize, worker
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("earshot")
@@ -27,6 +27,7 @@ ID_RE = re.compile(r"^[a-f0-9]{32}$")
 async def lifespan(_app):
     config.AUDIO_DIR.mkdir(parents=True, exist_ok=True)
     db.init()
+    notes.init()
     auth.init()
     models.start_background_download()
     worker.start()
@@ -35,6 +36,7 @@ async def lifespan(_app):
 
 
 app = FastAPI(title="Earshot", docs_url=None, redoc_url=None, lifespan=lifespan)
+app.include_router(notes.router)
 
 PUBLIC_PREFIXES = ("/static/", "/api/auth/")
 PUBLIC_PATHS = {"/", "/healthz", "/favicon.ico"}
@@ -568,6 +570,7 @@ def delete_recording(rid: str):
     for p in _parts(rec):
         shutil.rmtree(worker.rec_dir(p["id"]), ignore_errors=True)
         db.delete(p["id"])
+        notes.forget_recording(p["id"])
     return {"ok": True}
 
 

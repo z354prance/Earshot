@@ -19,8 +19,10 @@
       <span>Earshot</span>
     </a>
     <div class="nav">
-      <a href="#/" data-nav="notes">
+      <a href="#/notes" data-nav="notes">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 4h11l3 3v13H5z"/><path d="M9 10h7M9 14h7M9 18h4"/></svg>Notes</a>
+      <a href="#/" data-nav="recordings">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 12v0M8 8v8M12 4v16M16 8v8M20 12v0"/></svg>Recordings</a>
       <a href="#/record" data-nav="record">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="5" width="13" height="14" rx="2"/><path d="M16 10l5-3v10l-5-3"/></svg>Record meeting</a>
       <a href="#/dictate" data-nav="dictate">
@@ -28,6 +30,7 @@
       <a href="#/settings" data-nav="settings">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg>Settings</a>
     </div>
+    <div id="side-extra"></div>
     <div class="sysbox" id="sysbox" aria-live="polite">
       <div><span>Queue</span><b id="sys-queue">—</b></div>
       <div><span>Model</span><b class="mono">parakeet-tdt</b></div>
@@ -37,6 +40,7 @@
   </nav>
   <div class="content" id="view"></div>
 </div>
-<script src="/static/app.js"></script>
+<script src="/static/notes.js?v=1"></script>
+<script src="/static/app.js?v=1"></script>
 </body>
 </html>

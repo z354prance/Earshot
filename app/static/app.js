@@ -127,8 +127,12 @@ function route() {
   const fresh = view.cloneNode(false);
   view.replaceWith(fresh);
   view = fresh;
-  document.querySelectorAll("[data-nav]").forEach((a) => a.classList.toggle("on", a.dataset.nav === (page || "notes") || (page === "note" && a.dataset.nav === "notes")));
+  const sx = $("#side-extra"); // folders and tags, filled in by the notes page
+  const freshSide = sx.cloneNode(false); sx.replaceWith(freshSide);
+  const navKey = !page || page === "note" ? "recordings" : page;
+  document.querySelectorAll("[data-nav]").forEach((a) => a.classList.toggle("on", a.dataset.nav === navKey));
   window.scrollTo(0, 0);
+  if (page === "notes") return notesLibView(id);
   if (!page) return notesView();
   if (page === "record") return recordView();
   if (page === "dictate") return dictateView();
@@ -148,7 +152,7 @@ function notesView() {
   view.innerHTML = `
   <div class="page">
     <header style="display:flex;flex-wrap:wrap;align-items:center;gap:16px">
-      <h1 class="grow">Notes</h1>
+      <h1 class="grow">Recordings</h1>
       <label class="search">${ICON.search}<span class="sr-only">Search notes</span>
         <input type="search" id="q" placeholder="Search every transcript…" autocomplete="off"></label>
       <label class="btn" tabindex="0" title="Transcribe an audio file you already have">${ICON.upload}Upload
@@ -375,7 +379,7 @@ async function getMic(deviceId) {
 function recordView() {
   if (activeRecorder && activeRecorder.page === "record" && activeRecorder.state !== "idle") return recordingLive(activeRecorder);
   view.innerHTML = `
-  <div class="bar"><a class="back" href="#/">${ICON.back}Notes</a><div class="grow"></div></div>
+  <div class="bar"><a class="back" href="#/">${ICON.back}Recordings</a><div class="grow"></div></div>
   <div class="split">
     <section class="main">
       <h1>Record a meeting</h1>
@@ -460,7 +464,7 @@ function recordView() {
 
 function recordingLive(r) {
   view.innerHTML = `
-  <div class="bar"><a class="back" href="#/">${ICON.back}Notes</a><div class="grow"></div><span class="pill rec" id="pill"><span class="dot"></span>Recording</span></div>
+  <div class="bar"><a class="back" href="#/">${ICON.back}Recordings</a><div class="grow"></div><span class="pill rec" id="pill"><span class="dot"></span>Recording</span></div>
   <div class="split">
     <section class="main">
       <label style="display:flex;flex-direction:column;gap:8px"><span class="label">Title</span>
@@ -548,7 +552,7 @@ async function finishRecording(r) {
 function dictateView() {
   const r = activeRecorder && activeRecorder.page === "dictate" ? activeRecorder : null;
   view.innerHTML = `
-  <div class="bar"><a class="back" href="#/">${ICON.back}Notes</a><div class="grow"></div><span class="muted" style="font-size:13px">Mic only · no tab capture</span></div>
+  <div class="bar"><a class="back" href="#/">${ICON.back}Recordings</a><div class="grow"></div><span class="muted" style="font-size:13px">Mic only · no tab capture</span></div>
   <div class="split" style="gap:40px;align-items:flex-start">
     <section class="card" style="flex:1 1 360px;display:flex;flex-direction:column;align-items:center;gap:24px;padding:48px 24px;border-radius:20px">
       ${secureOk() ? "" : insecureHelp}
@@ -660,12 +664,12 @@ function noteView(id) {
   const audio = new Audio();
   audio.preload = "metadata";
 
-  view.innerHTML = `<div class="bar"><a class="back" href="#/">${ICON.back}Notes</a></div><div class="page"><div class="muted">Loading…</div></div>`;
+  view.innerHTML = `<div class="bar"><a class="back" href="#/">${ICON.back}Recordings</a></div><div class="page"><div class="muted">Loading…</div></div>`;
 
   async function load() {
     const prev = rec;
     try { rec = await api(`/api/recordings/${id}`); }
-    catch (e) { view.innerHTML = `<div class="bar"><a class="back" href="#/">${ICON.back}Notes</a></div><div class="page"><div class="err">${esc(e.message)}</div></div>`; return; }
+    catch (e) { view.innerHTML = `<div class="bar"><a class="back" href="#/">${ICON.back}Recordings</a></div><div class="page"><div class="err">${esc(e.message)}</div></div>`; return; }
     if (!alive) return;
     // While only the summary is being written, update just its card so typing
     // speaker names or fixing lines isn't interrupted by a full redraw.
@@ -692,7 +696,7 @@ function noteView(id) {
 
     view.innerHTML = `
     <div class="bar">
-      <a class="back" href="#/">${ICON.back}Notes</a>
+      <a class="back" href="#/">${ICON.back}Recordings</a>
       <div style="flex:1 1 320px;min-width:0;display:flex;flex-direction:column;gap:4px">
         <label class="sr-only" for="ttl">Title</label>
         <input class="title-edit" id="ttl" value="${esc(rec.title)}" maxlength="200">
@@ -818,12 +822,14 @@ function noteView(id) {
       if (open) { open.remove(); e.currentTarget.setAttribute("aria-expanded", "false"); return; }
       e.currentTarget.setAttribute("aria-expanded", "true");
       wrap.insertAdjacentHTML("beforeend", `<div class="menu-pop" role="menu">
+        <button role="menuitem" id="mknote">Create note from this</button>
         <a role="menuitem" href="/api/recordings/${rec.id}/export.txt">Export .txt</a>
         ${rec.parts[0].has_audio ? `<a role="menuitem" href="/api/recordings/${rec.id}/audio" download="${esc(rec.title)}.webm">Download audio</a>` : ""}
         ${rec.parts[0].has_audio && rec.status !== "processing" && rec.status !== "queued" ? `<button role="menuitem" data-retry="${rec.id}">Transcribe again</button>${mtg ? `<button role="menuitem" id="recount">Transcribe again with a speaker count…</button>` : ""}` : ""}
         ${canSummarize() ? `<button role="menuitem" data-summarize>${rec.summary ? "Regenerate summary" : "Summarize"}</button>` : ""}
         ${rec.summary && rec.summary_status !== "running" ? `<button role="menuitem" id="sum-del">Remove summary</button>` : ""}
         <button role="menuitem" class="danger" id="del">Delete note</button></div>`);
+      $("#mknote")?.addEventListener("click", () => createNoteFromRecording(rec.id, rec.title));
       $("#sum-del")?.addEventListener("click", async () => {
         try { rec = { ...rec, ...(await api(`/api/recordings/${rec.id}/summary`, { method: "DELETE" })) }; redrawSummary(); toast("Summary removed"); }
         catch (err) { toast(err.message, true); }
